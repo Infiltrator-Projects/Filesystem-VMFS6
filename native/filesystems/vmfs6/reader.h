@@ -20,7 +20,8 @@ typedef struct {
  Catalogue fdc,fbb;
  uint8_t root[DESCRIPTOR],fdc_inode[DESCRIPTOR],fbb_inode[DESCRIPTOR];
  uint8_t *used;
- int verified;
+ int verified, faulted;
+ uint8_t identity[32];
 } Volume;
 
 static IfsFsSessionRegistryV2 sessions = IFS_FS_SESSION_REGISTRY_INIT_V2;
@@ -243,15 +244,20 @@ static int volume_info(void*vol,IfsFsVolumeInfoV2*i){
  Volume*v=vol;if(!v||!i||i->structure_bytes<sizeof(*i))return IFS_FS_INVALID;
  i->variant=v->version;i->block_bytes=(uint32_t)v->block;i->max_name_bytes=128;i->total_bytes=v->size;i->free_bytes=v->free*v->block;return 0;
 }
-static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*info){
- if(!out||!info||info->structure_bytes<sizeof(*info)||!ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
- *out=NULL;if((h->capabilities&(IFS_FS_HOST_READ_ONLY|IFS_FS_HOST_EXCLUSIVE))!=(IFS_FS_HOST_READ_ONLY|IFS_FS_HOST_EXCLUSIVE))return IFS_FS_ACCESS;
+static int open_volume(const IfsFsHostRuntimeV2*h,Volume**out){
+ *out=NULL;
+ if(!(h->capabilities & IFS_FS_HOST_EXCLUSIVE))return IFS_FS_ACCESS;
+#ifdef IFS_FREESTANDING
+ if(!(h->capabilities & IFS_FS_HOST_READ_ONLY))return IFS_FS_ACCESS;
+#endif
  uint32_t version;int rc=identify(h,&version);if(rc)return rc;
  Volume*v=h->allocate(h->context,sizeof(*v));if(!v)return IFS_FS_NO_MEMORY;zero(v,sizeof(*v));ifs_fs_session_copy_host_v2(&v->runtime, h);
  v->h=&v->runtime;v->version=version;
  uint8_t p[512],check[DESCRIPTOR];
  rc=read_bytes(h,VOL+LVM_OFFSET,p,sizeof(p));if(rc)goto done;v->size=le64(p);
+ for(unsigned j=0;j<16;j++)v->identity[j]=p[84+j];
  rc=logical_read(v,0x200000u,p,sizeof(p));if(rc)goto done;v->block=le64(p+161);
+ for(unsigned j=0;j<16;j++)v->identity[16+j]=p[9+j];
  v->base=HB_END/v->block;if(!v->base)v->base=1;v->base*=v->block;
  rc=logical_read(v,v->base,p,sizeof(p));if(rc)goto done;
  /* Only the initial catalogue header need fit the bootstrap block;
@@ -279,12 +285,21 @@ static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*i
   rc=check_entry(b,&v->fbb,entry,0x10c00002u,&bits,&free);if(rc)goto done;
   start+=bits;
  }
- rc = volume_info(v, info);
-    if (!rc) rc = ifs_fs_session_publish_v2(&sessions, &v->session, v, out);
-    if (rc) destroy(v);
-    return rc;
+ *out = v;
+ return IFS_FS_OK;
 done:
  destroy(v);return rc;
+}
+static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*info){
+ if(!out||!info||info->structure_bytes<sizeof(*info)||!ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
+ *out=NULL;
+ Volume *v=NULL;
+ int rc=open_volume(h,&v);
+ if(rc)return rc;
+ rc=volume_info(v, info);
+ if(!rc)rc=ifs_fs_session_publish_v2(&sessions, &v->session, v, out);
+ if(rc)destroy(v);
+ return rc;
 }
 static int unmount_volume(void *handle)
 {
@@ -360,7 +375,7 @@ static int mounted_read(void *handle, const char *path, uint64_t offset, void *b
     int rc = ifs_fs_session_lookup_v2(&sessions, handle, 0, &raw);
     if (rc) return rc;
     Volume *v = raw;
-    rc = read_path(v, path, offset, buffer, length);
+    rc = v->faulted ? IFS_FS_IO_ERROR : read_path(v, path, offset, buffer, length);
     ifs_fs_session_return_v2(&sessions, &v->session);
     return rc;
 }

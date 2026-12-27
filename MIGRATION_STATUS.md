@@ -1,5 +1,23 @@
 # VMFS6 Common V2 migration
 
+## VMFS6 0.1.0 candidate
+
+The shared object uses the Common V2 host callbacks for all I/O. The installed package contains the offline provider, its embedded freestanding reader and the reference PDF. Both readers resolve the FDC and FBB, validate physical descriptor addresses, and support direct file blocks, sparse reads and inline content on one extent. Indirect mappings, subblocks, multi-extent LVM and raw device mappings remain outside this profile.
+
+### Hosted file overwrites
+
+Only the hosted provider exports CORE write. Use a disposable, exclusively owned offline image. An active datastore or attached VM is outside the contract. The caller must provide the exclusive and durable capabilities, aligned I/O and a working flush callback. Heartbeat inspection cannot fence another host.
+
+A request can replace up to 1 MiB inside an existing regular file with one link. The provider requires 1 MiB direct blocks, a complete allocation bitmap and a bounded set of descriptors it can inspect for aliases. It refuses ambiguous mappings, reserved blocks, allocation changes, sparse or copy-on-write layouts, metadata and active heartbeats. It reopens the catalogue before writing. Every changed sector is saved, flushed and read back. A failed callback triggers a rollback attempt. If rollback cannot be verified, the mount refuses further file reads and writes.
+
+Overwrites leave the file length and descriptor metadata, including timestamps, unchanged. The implementation does not create files, allocate blocks, grow or truncate files, replay journals or coordinate cluster locks. It has no power-loss atomicity across sectors. EFI access stays read-only.
+
+### Evidence and limits
+
+The tests use generated VMFS6 structures. They cover 512-byte and 4096-byte sectors, writes across fragmented block boundaries, stale allocation, duplicate ownership, corrupted readback, failed flushes and partial-write rollback. The independent Debian reader checks the new payload. The test also compares the whole image against the original with only the requested data bytes replaced. No ESXi-generated volume has been tested. Original-system interoperability remains unverified.
+
+## Earlier milestones
+
 Native single-extent VMFS6 geometry, LVM UUID, 8192-byte FDC bitmap and descriptor validation. Genuine VMFS6 media remains unavailable; structural fixtures only.
 
 The native C implementation uses Common V2 bounded host I/O only. It is not a kernel, FUSE or external tool adapter. Test tools are independent oracles only. Constructed metadata fixtures, malformed-media rejection, hosted and import-free builds and sanitizers are defined in CI. Exact-source results establish the qualification boundary. At the original recognition checkpoint, native namespace and allocation ownership beyond the decoded structures were outstanding. The later sections record bounded direct namespace development; journal or distributed-lock semantics, writes, repair, formatting and defragmentation remain outstanding. Runtime release is not yet authorized by these checks.

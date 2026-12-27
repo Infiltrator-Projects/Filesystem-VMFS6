@@ -1,3 +1,3 @@
-# VMFS6 documentation installation
+# VMFS6 package upgrade
 
-The documentation-only release owns exactly `/System/Resources/Documentation/Filesystem-VMFS6.pdf`. Its source-downloading RUN supports build-only and output options. The amd64 DEB owns the PDF; normal Debian removal removes it. No filesystem implementation is built or installed by this release, and no runtime capability is claimed. Development qualification continues independently. A future qualified runtime release must supersede this version and own the same PDF path.
+Version 0.0.1 contains the reference PDF only. Version 0.1.0 adds /System/Filesystems/VMFS6.so under the same package name and retains /System/Resources/Documentation/Filesystem-VMFS6.pdf. The native package adds the +native1 suffix. Removing the package removes both files. See README.md for the offline data-write limits.

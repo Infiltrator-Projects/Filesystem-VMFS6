@@ -13,7 +13,21 @@
 - Treat any discovered incompatibility as a defect, even after a stable release. Keep implementation completion, original-system interoperability and release status distinct; explicitly record unverified scope and do not claim full compatibility before it is demonstrated.
 
 
-Independent native Common V2 offline reader development. VMFS6-specific 64-bit direct block IDs and paged directory layout. The reader bootstraps the actual FDC and FBB metadata files, reconstructs file-block allocation and reconciles descriptor identities before serving CORE stat/list/read. Only bounded single-extent direct file blocks and inline content are implemented; subblock and indirect schemes, RDM, multi-extent, locked metadata, mutation and recovery are refused. Structural fixtures only: no authentic VMFS6 medium is available, so this remains unqualified development code. No physical BOOT or kernel qualification. The published [v0.0.1 release](https://github.com/Infiltrator-Projects/Filesystem-VMFS6/releases/tag/v0.0.1) remains documentation-only pending exact-source runtime qualification.
+## VMFS6 0.1.0 candidate
+
+The shared object uses the Common V2 host callbacks for all I/O. The installed package contains the offline provider, its embedded freestanding reader and the reference PDF. Both readers resolve the FDC and FBB, validate physical descriptor addresses, and support direct file blocks, sparse reads and inline content on one extent. Indirect mappings, subblocks, multi-extent LVM and raw device mappings remain outside this profile.
+
+### Hosted file overwrites
+
+Only the hosted provider exports CORE write. Use a disposable, exclusively owned offline image. An active datastore or attached VM is outside the contract. The caller must provide the exclusive and durable capabilities, aligned I/O and a working flush callback. Heartbeat inspection cannot fence another host.
+
+A request can replace up to 1 MiB inside an existing regular file with one link. The provider requires 1 MiB direct blocks, a complete allocation bitmap and a bounded set of descriptors it can inspect for aliases. It refuses ambiguous mappings, reserved blocks, allocation changes, sparse or copy-on-write layouts, metadata and active heartbeats. It reopens the catalogue before writing. Every changed sector is saved, flushed and read back. A failed callback triggers a rollback attempt. If rollback cannot be verified, the mount refuses further file reads and writes.
+
+Overwrites leave the file length and descriptor metadata, including timestamps, unchanged. The implementation does not create files, allocate blocks, grow or truncate files, replay journals or coordinate cluster locks. It has no power-loss atomicity across sectors. EFI access stays read-only.
+
+### Evidence and limits
+
+The tests use generated VMFS6 structures. They cover 512-byte and 4096-byte sectors, writes across fragmented block boundaries, stale allocation, duplicate ownership, corrupted readback, failed flushes and partial-write rollback. The independent Debian reader checks the new payload. The test also compares the whole image against the original with only the requested data bytes replaced. No ESXi-generated volume has been tested. Original-system interoperability remains unverified.
 
 [Manual](docs/VMFS6.pdf) · [Technical reference](docs/VMFS6-TECHNICAL-REFERENCE.md) · [Migration status](MIGRATION_STATUS.md) · [Common V2](https://github.com/Infiltrator-Projects/Libraries)
 
@@ -22,3 +36,15 @@ Independent native Common V2 offline reader development. VMFS6-specific 64-bit d
 `make check-real IMAGE=/path/to/partition.img IMAGE_SHA256=<capture-hash> PAYLOAD_PATH=/directory/file EXPECTED=/path/to/original-copy` checks the exact externally captured partition hash, both native builds, mount and byte-for-byte payload reads. It does not modify the image. Record ESXi format version, capture provenance and the independently exported file before running it. The inherited upstream `test.img` was introduced in the original VMFS-tools lineage (commit `6883fc4f520e836dd11cdf4a6ccc0abc6fb82ab2`), prior to VMFS6; it is not independent VMFS6 evidence. Structural fixtures now additionally test physical MDH self-addresses after catalogue bootstrap and stale zero-marked free-block pointers. This target has not yet been executed against genuine VMFS6 media.
 
 Additional structural regressions exercise a second directory page, a fragmented two-block file, sparse direct mappings and inline payload. Directory self identity, dedicated dot slots and allocation first-free hints are validated. These are not substitutes for the required independent VMFS6 image and exported payload.
+
+## Local runtime qualification
+
+With Libraries checked out at `4ee7591678a44af92d94eec84a8e94ccd6349e37`, run `make check-candidate` on amd64. The target creates an offline source-bearing RUN and reconstructs portable and CPU-optimised Debian packages under `build/candidate`. It exercises the hosted module and the extracted baseline firmware payload from each package. The two packages share the same development release. The CPU-optimised package adds `+native1`.
+
+For an independently captured test datastore, set `IMAGE` and `EXPECTED` to absolute paths and supply `IMAGE_SHA256` and `PAYLOAD_PATH` as in the qualification section. The runner reads the same payload through both implementations and rechecks the image digest. Structural fixtures alone leave real-media support unverified. Use `--build-only --output DIRECTORY` to retain a package without installing it. System-package mode installs the tested DEB with dpkg.
+
+## Cross-reader package test
+
+Run `make check-interchange` on Debian with `vmfs6-tools` and Python 3.11 or later. This builds both packages, creates a synthetic single-extent volume and checks the directory and payload through `debugvmfs6`. The 1,056,769-byte file crosses two separated data blocks. Each packaged hosted and freestanding reader compares every byte on 512-byte and 4096-byte hosts.
+
+An unprivileged run checks independently extracted package trees. Inside a disposable root VM the same target also uses a temporary dpkg root to upgrade the manual-only package through portable and native builds and remove it. The separate `check-real` target still requires a genuine capture and independently exported file. The write test uses a generated image only. Independent readback confirms the exact new payload. The provider leaves journal replay to the original system.

@@ -93,8 +93,17 @@ static int probe(const IfsFsHostRuntimeV2 *h,uint32_t *variant){
 }
 #include <infiltratr/filesystem_session_v2.h>
 #include "reader.h"
+#ifndef IFS_FREESTANDING
+#include "write.h"
+#define HOST_WRITE IFS_FS_CORE_WRITE
+#else
+#define HOST_WRITE 0u
+#endif
 static const IfsFsCoreOpsV2 core={
- .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsCoreOpsV2),IFS_FS_GROUP_CORE,0,IFS_FS_CORE_PROBE|IFS_FS_CORE_MOUNT|IFS_FS_CORE_STAT|IFS_FS_CORE_LIST|IFS_FS_CORE_READ},.probe=probe,.mount=mount_volume,.unmount=unmount_volume,.stat=mounted_stat,.directory_entry=mounted_directory_entry,.read=mounted_read
+ .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsCoreOpsV2),IFS_FS_GROUP_CORE,0,IFS_FS_CORE_PROBE|IFS_FS_CORE_MOUNT|IFS_FS_CORE_STAT|IFS_FS_CORE_LIST|IFS_FS_CORE_READ|HOST_WRITE},.probe=probe,.mount=mount_volume,.unmount=unmount_volume,.stat=mounted_stat,.directory_entry=mounted_directory_entry,.read=mounted_read,
+#ifndef IFS_FREESTANDING
+ .write=mounted_write,
+#endif
 };
 static const IfsFsGroupHeaderV2 *query(uint32_t id,uint32_t min,uint32_t max){
  if(min>2u||max<2u)return NULL;

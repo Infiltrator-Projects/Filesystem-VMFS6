@@ -1,60 +1,85 @@
-name: Documentation-only native release
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Qualify and publish the VMFS6 runtime and manual
 on:
   push:
     branches: [main]
     paths:
-      - 'DOCUMENTATION_VERSION'
+      - 'VERSION'
       - 'docs/VMFS6.pdf'
-      - 'scripts/documentation-*'
+      - 'native/**'
+      - 'scripts/runtime-*'
+      - 'tests/**'
       - '.github/workflows/documentation-release.yml'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: documentation-release
+  group: vmfs6-runtime-release
   cancel-in-progress: false
 jobs:
+  qualify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Infiltrator-Projects/Libraries
+          ref: 4ee7591678a44af92d94eec84a8e94ccd6349e37
+          path: Libraries
+          persist-credentials: false
+      - name: Check the reader, offline writes and independent readback
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends vmfs6-tools
+          make CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" check
+          make clean
+          make check-interchange
+          version=$(cat VERSION)
+          dpkg --compare-versions "$version" gt "$(cat DOCUMENTATION_VERSION)"
+          dpkg --compare-versions "$version" ge 0.1.0
+          test "$version" = "$(dpkg-deb -f "build/candidate/infiltrator-filesystem-vmfs6_${version}_amd64.deb" Version)"
+          mkdir dist
+          cp "build/candidate/infiltrator-filesystem-vmfs6_${version}_amd64.deb" \
+             "build/candidate/filesystem-vmfs6-$version-native-installer.run" dist/
+          (cd dist && sha256sum *.deb *.run >SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-runtime
+          path: dist
+          if-no-files-found: error
   publish:
+    needs: qualify
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Verify, package, reconstruct and publish the documentation-only release
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-runtime
+          path: dist
+      - name: Publish only the matched portable package and source installer
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version=$(cat DOCUMENTATION_VERSION)
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          version=$(cat VERSION)
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          (cd dist && sha256sum --check SHA256SUMS)
+          test "$(dpkg-deb -f dist/*.deb Version)" = "$version"
           if gh release view "v$version" >/dev/null 2>&1; then
             test "$(git ls-remote origin "refs/tags/v$version" | cut -f1)" = "$GITHUB_SHA"
+            gh release download "v$version" --dir existing
+            (cd existing && sha256sum --check ../dist/SHA256SUMS)
             exit 0
           fi
-          sh scripts/documentation-package.sh dist
-          work=$(mktemp -d)
-          trap 'rm -rf -- "$work"' EXIT
-          curl -fsSL --retry 3 "https://codeload.github.com/$GITHUB_REPOSITORY/tar.gz/$GITHUB_SHA" -o "$work/source.tar.gz"
-          source_hash=$(sha256sum "$work/source.tar.gz" | cut -d' ' -f1)
-          run="dist/filesystem-vmfs6-$version-native-installer.run"
-          sed -e "s/@SOURCE@/$GITHUB_SHA/g" -e "s/@SOURCE_HASH@/$source_hash/g" -e "s/@VERSION@/$version/g" scripts/documentation-installer.in > "$run"
-          chmod +x "$run"
-          "$run" --profile aggressive --system-package-mode --build-only --output "$work/native"
-          deb="infiltrator-filesystem-vmfs6_${version}_amd64.deb"
-          path="System/Resources/Documentation/Filesystem-VMFS6.pdf"
-          for package in "dist/$deb" "$work/native/$deb"; do
-            test "$(dpkg-deb -f "$package" Package)" = 'infiltrator-filesystem-vmfs6'
-            test "$(dpkg-deb -f "$package" Version)" = "$version"
-            test "$(dpkg-deb -f "$package" Architecture)" = amd64
-            test "$(dpkg-deb --fsys-tarfile "$package" | tar -tf - | grep -v '/$')" = "./$path"
-            dpkg-deb -x "$package" "$work/extract"
-            cmp "docs/VMFS6.pdf" "$work/extract/$path"
-          done
-          test ! -e "/$path"
-          sudo dpkg -i "$work/native/$deb"
-          cmp "docs/VMFS6.pdf" "/$path"
-          sudo dpkg --purge infiltrator-filesystem-vmfs6
-          test ! -e "/$path"
-          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          gh release create "v$version" --target "$GITHUB_SHA" --title "VMFS6 documentation v$version" --notes "Documentation-only release. No filesystem driver or runtime capability is installed." "dist/$deb" "$run"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "VMFS6 v$version" \
+            --notes "Offline, single-extent VMFS6 provider and manual. Bounded in-place overwrites of allocated direct blocks in isolated copies. Generated image and cross-reader testing only. No cluster or live datastore access. ESXi interoperability is unverified." \
+            "dist/infiltrator-filesystem-vmfs6_${version}_amd64.deb" \
+            "dist/filesystem-vmfs6-$version-native-installer.run"

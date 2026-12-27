@@ -3,7 +3,7 @@ CC ?= cc
 CFLAGS ?= -O2
 BASE = -std=c11 -Wall -Wextra -Werror -I Libraries/include
 SRC = native/filesystems/vmfs6/vmfs6.c
-HDR = native/filesystems/vmfs6/reader.h Libraries/include/infiltratr/filesystem_session_v2.h
+HDR = native/filesystems/vmfs6/write.h native/filesystems/vmfs6/reader.h Libraries/include/infiltratr/filesystem_session_v2.h
 .PHONY: all check clean
 all: build/VMFS6.so build/freestanding/VMFS6.so
 build/VMFS6.so: $(SRC) $(HDR) Makefile
@@ -37,3 +37,13 @@ check-real: check
 	build/test_vmfs6 ./build/VMFS6.so "$(IMAGE)" "$(PAYLOAD_PATH)" "$(EXPECTED)"
 	build/test_vmfs6 ./build/freestanding/VMFS6.so "$(IMAGE)" "$(PAYLOAD_PATH)" "$(EXPECTED)"
 	printf '%s  %s\n' "$(IMAGE_SHA256)" "$(IMAGE)" | sha256sum -c -
+
+# Neither target changes the published documentation-only release.
+.PHONY: check-candidate
+check-candidate:
+	bash scripts/runtime-candidate.sh "$(CURDIR)/build/candidate"
+
+# Optional Debian reference-reader comparison on a generated image.
+.PHONY: check-interchange
+check-interchange: check check-candidate
+	python3 tests/interchange.py

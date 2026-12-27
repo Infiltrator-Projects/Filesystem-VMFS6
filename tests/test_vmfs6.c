@@ -12,7 +12,7 @@
 #include <unistd.h>
 #define SIZE (301989888u)
 static uint8_t *image;
-struct context{int fd,fail;uint32_t sector,allocs;uint64_t bytes;};
+struct context{int fd,fail;uint32_t sector,allocs,writes,barriers,fail_write,fail_barrier,damage,permanent;uint64_t bytes;};
 static int rd(void *p,uint64_t off,void *out,uint32_t n){
  struct context *c=p;assert(n&&n<=4096u&&!(off%c->sector)&&!(n%c->sector)&&off<=c->bytes&&n<=c->bytes-off);
  if(c->fail)return -1;
@@ -79,6 +79,53 @@ static void populated(void){
  p+=512;put32(p,0x10c00002);put64(p+4,FBB+512-DATA);p+=MDH;put32(p+4,256);put32(p+8,244);put32(p+12,12);
  memset(p+16,255,32);p[16]=0;p[17]=0xf0;
  memcpy(image+FILE_DATA,"hello",5);
+}
+/* Synthetic single-extent image for cross-reader checks. Additional
+ * metadata files allow a separate implementation to open the datastore.
+ * No ESXi provenance is implied. */
+static void cross_fixture(void){
+ populated();
+ uint8_t *head=image+FDC+HEAD+MDH;
+ put32(head+8,0);put32(head+12,8);head[16]=0;
+ static const char*const names[]={".pbc.sf",".pb2.sf",".sbc.sf"};
+ static const unsigned magic[]={0x10c00004,0x10c00006,0x10c00003};
+ for(unsigned j=0;j<3;++j){
+  desc(4u+j,5,BLK,12u+j);
+  dirent(0x113a0+j*0x120,4u+j,5,names[j]);
+  uint8_t *p=image+DATA+(12u+j)*BLK;
+  put32(p,8);put32(p+4,1);put32(p+8,HEAD);put32(p+12,8192);
+  put32(p+16,STRIDE+8u*8192);put32(p+20,j?8:0);put32(p+24,1);
+  p+=HEAD;put32(p,magic[j]);put64(p+4,(12u+j)*BLK+HEAD);
+  p+=MDH;put32(p+4,8);put32(p+8,8);p[16]=255;
+ }
+ uint8_t *bits=image+FBB+512+MDH;
+ /* A file spanning two non-adjacent 1 MiB blocks. */
+ desc(7,3,BLK+8193u,15);
+ dirent(0x11700u,7,3,"payload.bin");
+ put64(image+ROOT+7u*STRIDE+MDH+36,2);
+ put64(image+ROOT+7u*STRIDE+5632u+8u,(UINT64_C(19)<<51)|1u);
+ for(uint32_t i=0;i<BLK+8193u;++i){
+  uint32_t loc=i<BLK?15u*BLK+i:19u*BLK+i-BLK;
+  image[DATA+loc]=(uint8_t)(i*37u+(i>>10)+11u);
+ }
+ put32(bits+8,239);put32(bits+12,16);bits[17]=0;bits[18]=0xf7;
+}
+
+static int save_image(const char *path){
+ int fd=open(path,O_CREAT|O_WRONLY|O_EXCL,0600);
+ if(fd<0)return 1;
+ static const uint8_t blank[4096];
+ for(uint32_t off=0;off<SIZE;off+=4096u)
+  if(memcmp(image+off,blank,sizeof(blank)))
+   assert(pwrite(fd,image+off,4096,off)==4096);
+ assert(!ftruncate(fd,SIZE)&&!close(fd));
+ return 0;
+}
+static int export_synthetic(const char *path){
+ image=calloc(1,SIZE);assert(image);
+ cross_fixture();
+ int rc=save_image(path);
+ free(image);return rc;
 }
 static void mount_fixture(const IfsFsCoreOpsV2*core,IfsFsHostRuntimeV2*h,struct context*c){
  memset(image,0,SIZE);populated();
@@ -171,22 +218,120 @@ static void check_extended(const IfsFsCoreOpsV2*core,IfsFsHostRuntimeV2*h,struct
  h->capabilities&=~IFS_FS_HOST_EXCLUSIVE;
 }
 
+static int wr(void *p,uint64_t off,const void *in,uint32_t n){
+ struct context *c=p;
+ assert(c->fd<0 && n && n<=4096 && !(off%c->sector) && !(n%c->sector));
+ assert(off<=c->bytes && n<=c->bytes-off);
+ assert((off>=DATA+15u*BLK && off+n<=DATA+16u*BLK)||
+        (off>=DATA+19u*BLK && off+n<=DATA+20u*BLK));
+ c->writes++;
+ if(c->fail_write==c->writes || c->permanent){
+  memcpy(image+off,in,n/2);return -1;
+ }
+ memcpy(image+off,in,n);
+ if(c->damage==c->writes)image[off]^=0x80;
+ return 0;
+}
+static int barrier(void *p){
+ struct context*c=p;
+ c->barriers++;
+ return c->barriers==c->fail_barrier ? -1 : 0;
+}
+static IfsFsHostRuntimeV2 writable(const IfsFsHostRuntimeV2 *h){
+ IfsFsHostRuntimeV2 rw=*h;
+ rw.capabilities=IFS_FS_HOST_EXCLUSIVE|IFS_FS_HOST_DURABLE;
+ rw.write_at=wr;rw.flush=barrier;
+ return rw;
+}
+static void write_case(const IfsFsCoreOpsV2*core,IfsFsHostRuntimeV2*h,struct context*c){
+ IfsFsHostRuntimeV2 rw=writable(h);
+ void *v=NULL;
+ IfsFsVolumeInfoV2 info={.structure_bytes=sizeof(info)};
+ assert(core->mount(&rw,&v,&info)==0&&v);
+ uint8_t out[11];
+ const uint8_t patch[]={0,255,'W','r','i','t','e',1,2};
+ assert(!core->write(v,"/payload.bin",BLK-4,patch,sizeof(patch)));
+ assert(!core->unmount(v)&&!c->allocs);
+ IfsFsHostRuntimeV2 ro=*h;
+ ro.capabilities|=IFS_FS_HOST_EXCLUSIVE;
+ assert(!core->mount(&ro,&v,&info)&&v);
+ assert(core->write(v,"/payload.bin",0,patch,1)==IFS_FS_ACCESS);
+ assert(!core->read(v,"/payload.bin",BLK-5,out,11));
+ assert(!memcmp(out+1,patch,sizeof(patch)));
+ for(unsigned j=0;j<11;j+=10){
+  unsigned i=BLK-5+j;
+  assert(out[j]==(uint8_t)(i*37u+(i>>10)+11u));
+ }
+ assert(!core->unmount(v)&&!c->allocs);
+}
+static void check_write(const IfsFsCoreOpsV2*core,IfsFsHostRuntimeV2*h,struct context*c){
+ memset(image,0,SIZE);cross_fixture();
+ IfsFsHostRuntimeV2 rw=writable(h);
+ IfsFsVolumeInfoV2 info={.structure_bytes=sizeof(info)};
+ void*v=NULL;
+ if(!core->write){
+  assert(core->mount(&rw,&v,&info)==IFS_FS_ACCESS&&!v);
+  return;
+ }
+ write_case(core,h,c);
+ assert(c->writes==2&&c->barriers==1);
+ assert(!core->mount(&rw,&v,&info));
+ assert(core->write(v,"/.fdc.sf",0,"1",1)==IFS_FS_ACCESS);
+ assert(core->write(v,"/",0,"1",1)==IFS_FS_ACCESS);
+ assert(core->write(v,"/payload.bin",BLK+8193u,"1",1)==IFS_FS_INVALID);
+ assert(core->write(v,"/payload.bin",UINT64_MAX,"1",1)==IFS_FS_INVALID);
+ assert(core->write(v,"/payload.bin",0,NULL,1)==IFS_FS_INVALID);
+ assert(core->write(v,"/missing",0,"1",1)==IFS_FS_NOT_FOUND);
+ assert(core->write(v,"/payload.bin",0,NULL,0)==0);
+ uint8_t*other=image+ROOT+3u*STRIDE+5632;
+ put64(other,(UINT64_C(15)<<51)|1u);
+ assert(core->write(v,"/payload.bin",0,"1",1)==IFS_FS_CORRUPT);
+ put64(other,(UINT64_C(11)<<51)|1u);
+ uint8_t*t=image+ROOT+7u*STRIDE;
+ put32(t+MDH+76,1);assert(core->write(v,"/payload.bin",0,"1",1)==IFS_FS_UNSUPPORTED);
+ put32(t+MDH+76,0);put32(t+36,1);assert(core->write(v,"/payload.bin",0,"1",1)==IFS_FS_CORRUPT);
+ put32(t+36,0);t[5632]|=0x80u;assert(core->write(v,"/payload.bin",0,"1",1)==IFS_FS_UNSUPPORTED);
+ t[5632]&=0x7fu;
+ put32(image+DATA+0x300000,0xabcdef02u);
+ assert(core->write(v,"/payload.bin",0,"1",1)==IFS_FS_BUSY);
+ put32(image+DATA+0x300000,0);
+ assert(c->writes==2);
+ uint8_t before[8192];
+ memcpy(before,image+DATA+16u*BLK-4096,4096);
+ memcpy(before+4096,image+DATA+19u*BLK,4096);
+ for(int failure=0;failure<4;++failure){
+  if(failure<2)c->fail_write=c->writes+1+failure;
+  if(failure==2)c->fail_barrier=c->barriers+1;
+  if(failure==3)c->damage=c->writes+2;
+  assert(core->write(v,"/payload.bin",BLK-4,"012345678",9)==IFS_FS_IO_ERROR);
+  assert(!memcmp(before,image+DATA+16u*BLK-4096,4096));
+  assert(!memcmp(before+4096,image+DATA+19u*BLK,4096));
+ }
+ c->permanent=1;
+ assert(core->write(v,"/payload.bin",0,"X",1)==IFS_FS_IO_ERROR);
+ c->permanent=0;
+ assert(core->write(v,"/payload.bin",0,"Z",1)==IFS_FS_IO_ERROR);
+ assert(core->read(v,"/payload.bin",0,before,1)==IFS_FS_IO_ERROR);
+ assert(!core->unmount(v)&&!c->allocs);
+ assert(core->write(v,"/payload.bin",0,"1",1)!=0);
+ c->writes=c->barriers=c->fail_write=c->fail_barrier=c->damage=0;
+ printf("VMFS6 %u-byte overwrite, remount, alias, heartbeat, rollback and quarantine PASS\n",c->sector);
+}
+
 static void expect(const IfsFsCoreOpsV2 *core,IfsFsHostRuntimeV2*h,struct context*c,int want){
  uint32_t v=99;int rc=core->probe(h,&v);
  if(rc!=want)fprintf(stderr,"expected %d got %d at sector %u\n",want,rc,c->sector);
  assert(rc==want&&(!rc?v!=0:v==0)&&!c->allocs);
 }
 
-/* Qualification on a genuine external VMFS6 partition image. The
- * expected bytes are independently obtained from the original
- * datastore before capture. Neither the structural fixture nor an
- * older VMFS3 image is permitted to substitute for this test. */
-static void real_media(const IfsFsCoreOpsV2*core,IfsFsHostRuntimeV2*h,struct context*c,const char*path,const char*expected)
+/* Compare a named payload. Only check-real supplies an externally
+ * captured image. check-interchange always uses a generated volume. */
+static void compare_payload(const IfsFsCoreOpsV2*core,IfsFsHostRuntimeV2*h,struct context*c,const char*path,const char*expected)
 {
  int fd=open(expected,O_RDONLY);struct stat st;assert(fd>=0&&!fstat(fd,&st)&&st.st_size>0);
  h->capabilities|=IFS_FS_HOST_EXCLUSIVE;
  void*v=NULL;IfsFsVolumeInfoV2 info={.structure_bytes=sizeof(info)};
- int rc=core->mount(h,&v,&info);if(rc)fprintf(stderr,"VMFS6 independent mount %d\n",rc);
+ int rc=core->mount(h,&v,&info);if(rc)fprintf(stderr,"VMFS6 comparison mount %d\n",rc);
  assert(rc==0&&v&&info.variant==6u&&info.total_bytes&&info.free_bytes<=info.total_bytes);
  char name[129];IfsFsEntryV2 e={.structure_bytes=sizeof(e),.name=name,.name_capacity=sizeof(name)};
  assert(core->stat(v,path,&e)==0&&e.type==IFS_FS_ENTRY_FILE&&e.size_bytes==(uint64_t)st.st_size);
@@ -199,21 +344,30 @@ static void real_media(const IfsFsCoreOpsV2*core,IfsFsHostRuntimeV2*h,struct con
  }
  assert(core->unmount(v)==0&&!c->allocs&&!close(fd));
  h->capabilities&=~IFS_FS_HOST_EXCLUSIVE;
- puts("Independent VMFS6 payload comparison PASS");
+ puts("VMFS6 file comparison PASS");
 }
 int main(int argc,char **argv){
- assert(argc==2||argc==3||argc==5);void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);assert(lib);
+ if(argc==3&&!strcmp(argv[1],"--export-synthetic"))return export_synthetic(argv[2]);
+ int exporting=argc==4&&!strcmp(argv[2],"--write-synthetic");
+ assert(argc==2||argc==3||argc==5||exporting);void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);assert(lib);
  IfsFsModuleApiEntryV2 get=(IfsFsModuleApiEntryV2)dlsym(lib,IFS_FS_COMMON_EXPORT_V2);assert(get);
  const IfsFsModuleApiV2*a=get();assert(ifs_fs_api_v2_valid(a,"vmfs6"));
  const IfsFsCoreOpsV2*core=(const void*)ifs_fs_group_v2(a,IFS_FS_GROUP_CORE);
- assert(core&&core->mount&&core->read&&!core->write&&!ifs_fs_group_v2(a,IFS_FS_GROUP_DEFRAG));
+ assert(core&&core->mount&&core->read&&!!core->write==!!(a->runtime_profiles&IFS_FS_PROFILE_HOSTED)&&!ifs_fs_group_v2(a,IFS_FS_GROUP_DEFRAG));
  struct context c={.fd=-1,.bytes=SIZE};
- if(argc>=3){struct stat st;c.fd=open(argv[2],O_RDONLY);assert(c.fd>=0&&!fstat(c.fd,&st)&&st.st_size>0);c.bytes=(uint64_t)st.st_size;}
+ if(!exporting&&argc>=3){struct stat st;c.fd=open(argv[2],O_RDONLY);assert(c.fd>=0&&!fstat(c.fd,&st)&&st.st_size>0);c.bytes=(uint64_t)st.st_size;}
  else {image=calloc(1,SIZE);assert(image);}
  IfsFsHostRuntimeV2 h={.abi_version=2,.structure_bytes=sizeof(h),.capabilities=IFS_FS_HOST_READ_ONLY,.volume_bytes=c.bytes,.maximum_transfer_bytes=4096,.context=&c,.read_at=rd,.allocate=allocate,.release=release};
  for(c.sector=512;c.sector<=4096;c.sector*=8){
   h.logical_sector_bytes=h.physical_sector_bytes=c.sector;
-  if(argc>=3){expect(core,&h,&c,IFS_FS_OK);if(argc==5)real_media(core,&h,&c,argv[3],argv[4]);continue;}
+  if(exporting){
+   assert(core->write);
+   memset(image,0,SIZE);cross_fixture();
+   write_case(core,&h,&c);
+   if(c.sector==4096)assert(save_image(argv[3])==0);
+   continue;
+  }
+  if(argc>=3){expect(core,&h,&c,IFS_FS_OK);if(argc==5)compare_payload(core,&h,&c,argv[3],argv[4]);continue;}
   memset(image,0,SIZE);fixture();expect(core,&h,&c,IFS_FS_OK);
   c.fail=1;expect(core,&h,&c,IFS_FS_IO_ERROR);c.fail=0;
   corrupt();expect(core,&h,&c,IFS_FS_CORRUPT);
@@ -226,6 +380,7 @@ int main(int argc,char **argv){
 
   mount_fixture(core,&h,&c);
   check_extended(core,&h,&c);
+  check_write(core,&h,&c);
  }
  if(c.fd>=0)assert(!close(c.fd));
  free(image);assert(!dlclose(lib));
