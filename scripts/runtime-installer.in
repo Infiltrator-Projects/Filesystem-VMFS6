@@ -41,10 +41,8 @@ tar -xzf source.tgz --no-same-owner
 version=$(cat RUNTIME_VERSION)$suffix
 dpkg --validate-version "$version"
 make CFLAGS="$flags" check
-# The EFI payload always targets baseline x86-64, including native builds.
 install -d stage/DEBIAN stage/System/Filesystems
-objcopy --add-section .infiltrator_boot=build/freestanding/VMFS6.so \
-    --set-section-flags .infiltrator_boot=readonly build/VMFS6.so stage/System/Filesystems/VMFS6.so
+install -m755 build/VMFS6.so stage/System/Filesystems/VMFS6.so
 install -Dm644 docs/VMFS6.pdf stage/System/Resources/Documentation/Filesystem-VMFS6.pdf
 install -Dm644 Libraries/LICENSE stage/usr/share/doc/infiltrator-filesystem-vmfs6/copyright
 cat > stage/DEBIAN/control <<END_CONTROL
@@ -61,9 +59,8 @@ name="infiltrator-filesystem-vmfs6_${version}_amd64.deb"
 dpkg-deb --root-owner-group --build stage "$name"
 dpkg-deb -x "$name" extracted
 module=extracted/System/Filesystems/VMFS6.so
-objcopy --dump-section .infiltrator_boot=firmware.so "$module" check-carrier.so
-cmp firmware.so build/freestanding/VMFS6.so
-for so in "$module" ./firmware.so; do
+cmp build/VMFS6.so "$module"
+for so in "$module"; do
     build/test_vmfs6 "$so"
     if [[ -n ${IMAGE:-} ]];then
         printf '%s  %s\n' "$IMAGE_SHA256" "$IMAGE" | sha256sum -c -

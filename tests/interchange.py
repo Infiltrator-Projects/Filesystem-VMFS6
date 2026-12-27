@@ -75,10 +75,7 @@ def compare(tmp):
             shutil.rmtree(dest)
             run("dpkg-deb", "-x", package, dest)
         assert manual.read_bytes() == (ROOT / "docs/VMFS6.pdf").read_bytes()
-        firmware = tmp / "firmware.so"
-        run("objcopy", "--dump-section", ".infiltrator_boot=" + str(firmware),
-            module, tmp / "copy.so")
-        for so in (module, firmware):
+        for so in (module,):
             output = run(TEST, so, img, "/payload.bin", expected)
             assert output.count(b"VMFS6 file comparison PASS") == 2
             print(version, so.name, "read the complete file at 512 and 4096 bytes per sector")

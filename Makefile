@@ -1,27 +1,27 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 CC ?= cc
+MODULE_FLAGS = -ffreestanding -fno-builtin -fno-stack-protector -fno-tree-loop-distribute-patterns -mno-red-zone -mgeneral-regs-only -fcf-protection=none -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -nostdlib -Wl,-Bsymbolic,-z,defs,-z,noexecstack,-z,relro,-z,now,-z,nopack-relative-relocs,-z,max-page-size=4096
+ifneq ($(findstring -fsanitize=,$(CFLAGS)),)
+MODULE_FLAGS = -Wl,-z,defs
+endif
 CFLAGS ?= -O2
 BASE = -std=c11 -Wall -Wextra -Werror -I Libraries/include
 SRC = native/filesystems/vmfs6/vmfs6.c
 HDR = native/filesystems/vmfs6/write.h native/filesystems/vmfs6/reader.h Libraries/include/infiltratr/filesystem_session_v2.h
 .PHONY: all check clean
-all: build/VMFS6.so build/freestanding/VMFS6.so
+all: build/VMFS6.so
 build/VMFS6.so: $(SRC) $(HDR) Makefile
 	mkdir -p build
-	$(CC) $(BASE) $(CFLAGS) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $@ $(SRC)
-build/freestanding/VMFS6.so: $(SRC) $(HDR) Makefile
-	mkdir -p build/freestanding
-	$(CC) $(BASE) -O2 -march=x86-64 -DIFS_FREESTANDING -ffreestanding -fno-builtin -fno-stack-protector -fno-tree-loop-distribute-patterns -fPIC -fvisibility=hidden -shared -nostdlib -Wl,-z,defs,-Bsymbolic -o $@ $(SRC)
+	$(CC) $(BASE) $(CFLAGS) -fPIC -fvisibility=hidden -shared $(MODULE_FLAGS) -o $@ $(SRC)
+ifeq ($(findstring -fsanitize=,$(CFLAGS)),)
+	bash tests/check-single-driver.sh $@
+endif
 build/test_vmfs6: tests/test_vmfs6.c Libraries/tests/filesystem_reader_lifetime.h
 	mkdir -p build
 	$(CC) $(BASE) $(CFLAGS) -o $@ $< -ldl -pthread
 check: all build/test_vmfs6
 	test "$$(nm -D --defined-only build/VMFS6.so | awk '{print $$3}')" = infiltrator_filesystem_api_v2
-	test "$$(nm -D --defined-only build/freestanding/VMFS6.so | awk '{print $$3}')" = infiltrator_filesystem_api_v2
-	test -z "$$(nm -D --undefined-only build/freestanding/VMFS6.so)"
-	! readelf -d build/freestanding/VMFS6.so | grep -q NEEDED
 	build/test_vmfs6 ./build/VMFS6.so
-	build/test_vmfs6 ./build/freestanding/VMFS6.so
 clean:
 	rm -rf build
 
@@ -35,7 +35,6 @@ check-real: check
 	test -n "$(IMAGE_SHA256)"
 	printf '%s  %s\n' "$(IMAGE_SHA256)" "$(IMAGE)" | sha256sum -c -
 	build/test_vmfs6 ./build/VMFS6.so "$(IMAGE)" "$(PAYLOAD_PATH)" "$(EXPECTED)"
-	build/test_vmfs6 ./build/freestanding/VMFS6.so "$(IMAGE)" "$(PAYLOAD_PATH)" "$(EXPECTED)"
 	printf '%s  %s\n' "$(IMAGE_SHA256)" "$(IMAGE)" | sha256sum -c -
 
 # Neither target changes the published documentation-only release.
