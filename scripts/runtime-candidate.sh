@@ -3,7 +3,7 @@
 # Build locally only. This script has no publishing or installation path.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-lib=4ee7591678a44af92d94eec84a8e94ccd6349e37
+lib=ecacf55dda7d9cdcd3ec55cfb53321c099531d06
 version=$(cat VERSION)
 dpkg --validate-version "$version"
 export SOURCE_DATE_EPOCH=1704067200
