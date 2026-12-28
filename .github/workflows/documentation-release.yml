@@ -60,8 +60,67 @@ jobs:
           name: tested-runtime
           path: dist
           if-no-files-found: error
-  publish:
+  media:
     needs: qualify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Infiltrator-Projects/Libraries
+          ref: ecacf55dda7d9cdcd3ec55cfb53321c099531d06
+          path: Libraries
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Infiltrator-Projects/Defragmenter
+          ref: 8c258ea4aa5eb0961a244509be7c7c6a00f64570
+          submodules: recursive
+          path: consumer
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-runtime
+          path: dist
+      - name: Exercise the extracted package with the actual Defragmenter media worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum --check SHA256SUMS)
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          dpkg-deb -x "dist/infiltrator-filesystem-vmfs6_$(cat VERSION)_amd64.deb" "$work"
+          export IFS_TEST_MODULE_PARENT="$work/System"
+          module="$IFS_TEST_MODULE_PARENT/Filesystems/VMFS6.so"
+          bash tests/check-single-driver.sh "$module"
+          sha256sum "$module"
+          cd consumer/defragger
+          common=$PWD/shared/infiltratr-common
+          sed "s/@DEFRAGMENTER_PACKAGE_VERSION@/$(cat VERSION)/" src/core/version.h.in > "$work/version.h"
+          # The consumer's testing switch selects a private module directory.
+          # All corpus, mutation and interruption code is the upstream worker.
+          cc -O2 -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -DIFS_MODULE_TESTING \
+            -Itest_media -Inative -Isrc/core -I"$work" -I"$common/include" \
+            -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            tests/test_test_media_raw.c tests/test_media_catalogue_fixture.c \
+            test_media/test_media_{raw,core,common_v2,reserved}.c \
+            native/filesystem_module_host.c src/core/ld_*.c \
+            "$common"/src/{arithmetic,core,token,posix,posix_io,posix_path,filesystem_module_loader,format,escape,posix_numeric}.c \
+            -o "$work/media" -lpthread -lcrypto -ldl -lm
+          for op in preflight preflight-corpus; do "$work/media" "$op" vmfs6; done
+          for op in qualify-create verify verify-corruption qualify-defrag; do
+            "$work/media" "$op" vmfs6 "$work/corpus.img"
+          done
+          "$work/media" qualify-create vmfs6 "$work/growth.img"
+          "$work/media" qualify-growth vmfs6 "$work/growth.img"
+          "$work/media" preflight-mutations vmfs6
+          "$work/media" qualify-recovery vmfs6
+
+  publish:
+    needs: [qualify, media]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -83,15 +142,12 @@ jobs:
           (cd dist && sha256sum --check SHA256SUMS)
           test "$(dpkg-deb -f dist/*.deb Version)" = "$version"
           if gh release view "v$version" >/dev/null 2>&1; then
-            if test "$(git ls-remote origin "refs/tags/v$version" | cut -f1)" != "$GITHUB_SHA"; then
-              echo "Existing release is immutable. Source tests completed for this revision."
-              exit 0
-            fi
+            test "$(git ls-remote origin "refs/tags/v$version" | cut -f1)" = "$GITHUB_SHA"
             gh release download "v$version" --dir existing
             (cd existing && sha256sum --check ../dist/SHA256SUMS)
             exit 0
           fi
           gh release create "v$version" --target "$GITHUB_SHA" --title "VMFS6 v$version" \
-            --notes "Offline, single-extent VMFS6 provider and manual. Bounded in-place overwrites of allocated direct blocks in isolated copies. Generated image and cross-reader testing only. No cluster or live datastore access. ESXi interoperability is unverified." \
+            --notes "Offline, single-extent VMFS6 provider and manual. Bounded offline single-extent formatting, verified file growth, double-checked descriptor ownership, relocation and interrupted publication recovery. Generated image and cross-reader testing only. No cluster or live datastore access. ESXi interoperability is unverified." \
             "dist/infiltrator-filesystem-vmfs6_${version}_amd64.deb" \
             "dist/filesystem-vmfs6-$version-native-installer.run"

@@ -62,8 +62,8 @@ static int decode_regular(Volume *v,const uint8_t *r,File *f)
 }
 /* Reconcile allocation against the entire root and all descriptor slots.
  * The only permitted surplus is a single unlinked replacement or retired
- * descriptor, or a data-only difference between the ordered bitmap writes.
- * Reclamation is performed exclusively by explicit recovery. */
+ * descriptor. Reject unexplained allocated blocks. Reclamation is
+ * performed exclusively by explicit recovery. */
 static int inspect(Volume *v,State *s,int *pending)
 {
     *pending=0;int rc=geometry(v,s);if(rc)return rc;
@@ -91,7 +91,7 @@ static int inspect(Volume *v,State *s,int *pending)
     if(!rc){make_directory(s,root);rc=page_io(v,data_at(ROOT),root,ROOT_SIZE,1);}
     release(v,root);if(rc)return rc;
     Ownership o;rc=owners(s,&o);if(rc)return rc;
-    unsigned extra=0,orphan=0;
+    unsigned extra=0,orphan=0,accounted=0;
     for(unsigned b=0;b<s->total;b++){
         int used=!!(v->used[b/8]&(1u<<(b%8)));
         if(o.block[b]&&!used)return IFS_FS_CORRUPT;
@@ -106,10 +106,24 @@ static int inspect(Volume *v,State *s,int *pending)
             uint8_t stale[DESCRIPTOR];
             rc=descriptor(v,fid(i),stale,0);if(rc)return rc;
             if(le32(stale+MDH+12)!=3||le32(stale+MDH+68)!=1||
-               le64(stale+MDH+36)>PTR_COUNT)return IFS_FS_CORRUPT;
+               le64(stale+MDH+20)>PTR_COUNT*MB||le64(stale+MDH+36)>PTR_COUNT)
+                return IFS_FS_CORRUPT;
+            File retired={.slot=i,.generation=le32(stale+MDH+4),.size=le32(stale+MDH+20),
+                          .stamp=le32(stale+MDH+44),.count=le32(stale+MDH+36)};
+            if(!retired.generation||retired.count!=blocks(retired.size))return IFS_FS_CORRUPT;
+            uint8_t seen[MAX_BLOCKS]={0};
+            for(unsigned j=0;j<retired.count;j++){
+                uint64_t b=0;int hole=0;rc=block_pointer(stale,j,&b,&hole);
+                if(rc||hole||b<FIRST||b>=s->total||seen[b]||
+                   !(v->used[b/8]&(1u<<(b%8))))return IFS_FS_CORRUPT;
+                retired.at[j]=(unsigned)b;seen[b]=1;
+                if(!o.block[b])accounted++;
+            }
+            make_descriptor(&retired,3,stale);
+            rc=page_io(v,inode_at(i),stale,DESCRIPTOR,1);if(rc)return rc;
         }
     }
-    if(extra>PTR_COUNT)return IFS_FS_CORRUPT;
+    if(extra!=accounted||extra>PTR_COUNT)return IFS_FS_CORRUPT;
     *pending=(extra||orphan);
     return *pending?0:write_ownership(v,s,&o,1);
 }

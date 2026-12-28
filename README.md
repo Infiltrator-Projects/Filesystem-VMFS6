@@ -13,13 +13,17 @@
 - Treat any discovered incompatibility as a defect, even after a stable release. Keep implementation completion, original-system interoperability and release status distinct; explicitly record unverified scope and do not claim full compatibility before it is demonstrated.
 
 
-## VMFS6 0.1.0 candidate
+## VMFS6 0.2.0 offline images
 
-The shared object uses the Common V2 host callbacks for all I/O. The installed package contains the offline provider, its embedded freestanding reader and the reference PDF. Both readers resolve the FDC and FBB, validate physical descriptor addresses, and support direct file blocks, sparse reads and inline content on one extent. Indirect mappings, subblocks, multi-extent LVM and raw device mappings remain outside this profile.
+One standalone Common V2 module implements all media access using host services. The formatter supports isolated, exclusively owned images from 288 MiB through 2 GiB. A single logical extent contains complete 256 MiB segments. Direct file blocks are 1 MiB, with up to 320 blocks per file, 20 regular root files and 63-byte ASCII names.
 
-### Hosted file overwrites
+Before mutation the module rereads the volume identity, inactive heartbeat slots, native metadata, descriptor generations and ownership. A replacement descriptor is published with both allocations held. Only the final directory record selects the live version. Explicit recovery can reclaim one unlinked descriptor after checking its entire block list. Unsupported metadata, active ownership or unexplained blocks refuse the operation. Torn metadata sectors, general distributed locking, journal replay, subblock updates, multi-extent datastores and ESXi interchange remain unqualified. Never use this profile on a live datastore.
 
-Only the hosted provider exports CORE write. Use a disposable, exclusively owned offline image. An active datastore or attached VM is outside the contract. The caller must provide the exclusive and durable capabilities, aligned I/O and a working flush callback. Heartbeat inspection cannot fence another host.
+Tests cover both sector sizes, independent metadata listing and payload reads with debugvmfs6, interrupted writes and recovery, and the extracted package under the actual Defragmenter media workload. Existing foreign-image overwrites remain limited to the original checked in-place path described below.
+
+### Existing-image overwrites
+
+The existing in-place path uses hosted CORE write. Use a disposable, exclusively owned offline image. An active datastore or attached VM is outside the contract. The caller must provide the exclusive and durable capabilities, aligned I/O and a working flush callback. Heartbeat inspection cannot fence another host.
 
 A request can replace up to 1 MiB inside an existing regular file with one link. The provider requires 1 MiB direct blocks, a complete allocation bitmap and a bounded set of descriptors it can inspect for aliases. It refuses ambiguous mappings, reserved blocks, allocation changes, sparse or copy-on-write layouts, metadata and active heartbeats. It reopens the catalogue before writing. Every changed sector is saved, flushed and read back. A failed callback triggers a rollback attempt. If rollback cannot be verified, the mount refuses further file reads and writes.
 

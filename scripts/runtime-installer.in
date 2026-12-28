@@ -52,7 +52,7 @@ Architecture: amd64
 Maintainer: Infiltrator Projects
 Section: admin
 Priority: optional
-Description: VMFS6 offline direct-block reader and bounded file overwrite
+Description: VMFS6 offline direct-block reader, formatter and writer
  Single-extent structural fixtures only. Real datastore qualification pending.
 END_CONTROL
 name="infiltrator-filesystem-vmfs6_${version}_amd64.deb"
