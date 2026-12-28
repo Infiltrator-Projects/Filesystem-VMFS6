@@ -21,7 +21,8 @@ static int mount_volume(const IfsFsHostRuntimeV2 *h,void **out,IfsFsVolumeInfoV2
     int shared=!(h->capabilities&IFS_FS_HOST_EXCLUSIVE);
     Volume *v=NULL;int rc=conflict(writer)?IFS_FS_BUSY:open_volume(h,&v);
     if(!rc&&v->fdc.items==ITEMS&&v->fdc.entries==1&&v->fdc.head==HEAD&&
-       v->fdc.total==ITEMS&&v->block==MB&&le64(v->root+MDH+20)==ROOT_SIZE){
+       v->fdc.total==ITEMS&&v->block==MB&&
+       (le64(v->root+MDH+20)==ROOT_SIZE||le64(v->root+MDH+20)==LEGACY_SIZE)){
         v->state=reserve(v,sizeof(State));
         if(!v->state)rc=IFS_FS_NO_MEMORY;
         else rc=inspect(v,v->state,&v->pending);
