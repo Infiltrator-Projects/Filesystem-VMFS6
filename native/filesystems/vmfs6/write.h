@@ -178,6 +178,7 @@ static int overwrite(Volume *v, const char *path, uint64_t off,
     return rc ? rc : replace_data(v, inode, off, source, length, faulted);
 }
 
+static int change_data(Volume *,const char *,uint64_t,const void *,unsigned,int);
 static int mounted_write(void *handle, const char *path, uint64_t off,
                          const void *source, uint32_t length)
 {
@@ -187,6 +188,7 @@ static int mounted_write(void *handle, const char *path, uint64_t off,
     Volume *v = raw, *fresh = NULL;
     if (v->h->capabilities & IFS_FS_HOST_READ_ONLY) rc = IFS_FS_ACCESS;
     else if (v->faulted) rc = IFS_FS_IO_ERROR;
+    else if (v->state) rc = change_data(v,path,off,source,length,0);
     else {
         /* Reconcile the current FDC and FBB, never trust mount-time
          * ownership or reinterpret the session after a media change. */

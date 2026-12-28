@@ -98,14 +98,15 @@ static int probe(const IfsFsHostRuntimeV2 *h,uint32_t *variant){
 #include "layout.h"
 #include "format.h"
 #include "mount.h"
-#define HOST_WRITE IFS_FS_CORE_WRITE
+#include "update.h"
+#define HOST_WRITE (IFS_FS_CORE_WRITE|IFS_FS_CORE_CREATE|IFS_FS_CORE_REMOVE|IFS_FS_CORE_RENAME|IFS_FS_CORE_TRUNCATE)
 #else
 #define HOST_WRITE 0u
 #endif
 static const IfsFsCoreOpsV2 core={
  .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsCoreOpsV2),IFS_FS_GROUP_CORE,0,IFS_FS_CORE_PROBE|IFS_FS_CORE_MOUNT|IFS_FS_CORE_STAT|IFS_FS_CORE_LIST|IFS_FS_CORE_READ|HOST_WRITE},.probe=probe,.mount=mount_volume,.unmount=unmount_volume,.stat=mounted_stat,.directory_entry=mounted_directory_entry,.read=mounted_read,
 #ifndef IFS_FREESTANDING
- .write=mounted_write,
+ .write=mounted_write,.create=create_file,.rename=rename_file,.remove=remove_file,.truncate=truncate_file,
 #endif
 };
 static const IfsFsGroupHeaderV2 *query(uint32_t id,uint32_t min,uint32_t max){

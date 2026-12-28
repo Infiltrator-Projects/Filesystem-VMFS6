@@ -47,7 +47,7 @@ static int check_impl(Volume *v,uint32_t flags,uint64_t *errors)
         State *s=reserve(v,sizeof(*s));int pending=0;
         if(!s)rc=IFS_FS_NO_MEMORY;
         else rc=inspect(fresh,s,&pending);
-        if(!rc&&(pending||!equal(v->identity,fresh->identity,sizeof(v->identity))||
+        if(!rc&&(pending||v->fbb.total!=fresh->fbb.total||!equal(v->identity,fresh->identity,sizeof(v->identity))||
            !equal(v->used,fresh->used,(v->fbb.total+7)/8)))rc=IFS_FS_CORRUPT;
         release(v,s);destroy(fresh);
     }
@@ -59,6 +59,3 @@ static int check_impl(Volume *v,uint32_t flags,uint64_t *errors)
     if(rc)return rc; \
     Volume *v=raw;rc=(call);ifs_fs_session_return_v2(&sessions,&v->session);return rc;}
 SESSION_CALL(check_volume,(void*h,uint32_t flags,uint64_t*n),check_impl(v,flags,n))
-static const IfsFsVolumeOpsV2 volume_ops={
-    .header={2,sizeof(volume_ops),IFS_FS_GROUP_VOLUME,0,IFS_FS_VOLUME_QUERY|IFS_FS_VOLUME_FORMAT|IFS_FS_VOLUME_CHECK},
-    .query=mounted_query,.format=format_volume,.check=check_volume};
