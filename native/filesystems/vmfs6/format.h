@@ -45,7 +45,8 @@ static int decode_regular(Volume *v,const uint8_t *r,File *f)
     unsigned id=le32(r+4);f->slot=id>>22;f->generation=le32(r+8);
     if(le32(r)!=3||f->slot<SYS||f->slot>=ITEMS||fid(f->slot)!=id||!f->generation)
         return IFS_FS_CORRUPT;
-    while(f->len<=NAME_LIMIT&&r[DIR_NAME+f->len])f->len++;
+    while(f->len<NAME_LIMIT&&r[DIR_NAME+f->len])f->len++;
+    if(r[DIR_NAME+f->len])return IFS_FS_UNSUPPORTED;
     if(!legal((const char *)r+DIR_NAME,f->len))return IFS_FS_UNSUPPORTED;
     copy(f->name,r+DIR_NAME,f->len);
     uint8_t raw[DESCRIPTOR];int rc=descriptor(v,id,raw,0);if(rc)return rc;
@@ -79,16 +80,24 @@ static int inspect(Volume *v,State *s,int *pending)
     volume_header(v,s,page);rc=page_io(v,VOL,page,4096,1);if(rc)return rc;
     rc=read_bytes(v->h,VOL+LVM_OFFSET,page,512);if(rc)return rc;
     s->created=le32(page+104);
+    /* Read the native root size before verifying the system descriptors.
+     * Preserve the shorter directory on existing 0.2 volumes. */
+    rc=read_bytes(v->h,inode_at(0)+MDH+20,page,8);if(rc)return rc;
+    uint64_t root_bytes=le64(page);
+    if(root_bytes==LEGACY_SIZE){
+        s->root_bytes=LEGACY_SIZE;
+        s->slots=2*14-(SYS-1);
+    }else if(root_bytes!=ROOT_SIZE)return IFS_FS_UNSUPPORTED;
     rc=system_records(v,s,1);if(rc)return rc;
     uint8_t *root=reserve(v,ROOT_SIZE);if(!root)return IFS_FS_NO_MEMORY;
-    rc=read_bytes(v->h,data_at(ROOT),root,ROOT_SIZE);
-    for(unsigned i=0;i<FILES&&!rc;i++){
+    rc=read_bytes(v->h,data_at(ROOT),root,s->root_bytes);
+    for(unsigned i=0;i<s->slots&&!rc;i++){
         File *f=s->file+i;
         rc=decode_regular(v,root+record_offset(SYS-1+i),f);
         if(f->len)for(unsigned j=0;j<i;j++)if(s->file[j].len==f->len&&
             name_match((const uint8_t *)s->file[j].name,f->name,f->len))rc=IFS_FS_CORRUPT;
     }
-    if(!rc){make_directory(s,root);rc=page_io(v,data_at(ROOT),root,ROOT_SIZE,1);}
+    if(!rc){make_directory(s,root);rc=page_io(v,data_at(ROOT),root,s->root_bytes,1);}
     release(v,root);if(rc)return rc;
     Ownership o;rc=owners(s,&o);if(rc)return rc;
     unsigned extra=0,orphan=0,accounted=0;

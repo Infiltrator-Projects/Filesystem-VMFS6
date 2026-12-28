@@ -119,8 +119,8 @@ static int change_entry(Volume *v,const char *src,const char *dest,unsigned type
         }
     }else{
         if(i>=0)return IFS_FS_EXISTS;
-        for(i=0;i<FILES&&s->file[i].len;i++){}
-        if(i==FILES)return IFS_FS_NO_SPACE;
+        for(i=0;i<(int)s->slots&&s->file[i].len;i++){}
+        if(i==(int)s->slots)return IFS_FS_NO_SPACE;
     }
     rc=compare_live(v);if(rc)return rc;
     State *next=clone_state(v);if(!next)return IFS_FS_NO_MEMORY;

@@ -155,11 +155,25 @@ int main(int argc,char **argv)
     CHECK(!core->read(mount,"/tail",0,got,65537)&&!memcmp(got,src,511)&&got[65536]=='Z');
     for(unsigned i=511;i<65536;i++)CHECK(!got[i]);
     CHECK(!core->remove(mount,"/tail"));
+    for(unsigned i=0;i<22;i++){
+        char large_name[130];
+        memset(large_name,'x',sizeof(large_name));
+        large_name[0]='/';large_name[128]=(char)('A'+i);large_name[129]=0;
+        CHECK(!core->create(mount,large_name,IFS_FS_ENTRY_FILE));
+        CHECK(!core->write(mount,large_name,0,large_name,129));
+    }
     CHECK(!core->create(mount,"/independent.txt",IFS_FS_ENTRY_FILE));
     CHECK(!core->write(mount,"/independent.txt",0,"vmfs-six-proof",14));
     CHECK(!core->unmount(mount));
     CHECK(!core->mount(&ro,&mount,&info));
     CHECK(core->read(mount,"/tail",0,got,1)==IFS_FS_NOT_FOUND);
+    for(unsigned i=0;i<22;i++){
+        char large_name[130];
+        memset(large_name,'x',sizeof(large_name));
+        large_name[0]='/';large_name[128]=(char)('A'+i);large_name[129]=0;
+        CHECK(!core->read(mount,large_name,0,got,129)&&!memcmp(got,large_name,129));
+    }
+    printf("VMFS6 sector %u 22 additional 128-byte names across directory boundaries PASS\n",m.sector);
     CHECK(!core->unmount(mount));
     printf("VMFS6 single-extent format and ownership validation sector %u PASS\n",m.sector);
     result=0;

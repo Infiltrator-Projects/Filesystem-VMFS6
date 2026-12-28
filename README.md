@@ -1,5 +1,7 @@
 # Filesystem-VMFS6
 
+One of the 32 descriptors stays free for crash-safe replacement. Six describe the root and system files. Newly formatted volumes use the remaining 25 descriptors. Existing v0.2 volumes keep their original directory size and can accommodate 23 regular entries.
+
 ## Mandatory original operating-system compatibility
 
 **Modern implementation; original filesystem behaviour; complete native compatibility.** This is a binding engineering requirement for this provider, not a claim that qualification is already complete.
@@ -15,7 +17,7 @@
 
 ## VMFS6 0.2.0 offline images
 
-One standalone Common V2 module implements all media access using host services. The formatter supports isolated, exclusively owned images from 288 MiB through 2 GiB. A single logical extent contains complete 256 MiB segments. Direct file blocks are 1 MiB, with up to 320 blocks per file, 20 regular root files and 63-byte ASCII names.
+One standalone Common V2 module implements all media access using host services. The formatter supports isolated, exclusively owned images from 288 MiB through 2 GiB. A single logical extent contains complete 256 MiB segments. Direct file blocks are 1 MiB, with up to 320 blocks per file, 25 regular root files and 128-byte ASCII names.
 
 Before mutation the module rereads the volume identity, inactive heartbeat slots, native metadata, descriptor generations and ownership. A replacement descriptor is published with both allocations held. Only the final directory record selects the live version. Explicit recovery can reclaim one unlinked descriptor after checking its entire block list. Unsupported metadata, active ownership or unexplained blocks refuse the operation. Torn metadata sectors, general distributed locking, journal replay, subblock updates, multi-extent datastores and ESXi interchange remain unqualified. Never use this profile on a live datastore.
 

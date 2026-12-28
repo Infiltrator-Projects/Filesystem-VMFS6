@@ -5,14 +5,15 @@
  * use both halves of the 64-bit VMFS6 item identifier.
  */
 enum { MB=1048576, FDC=7, FBB=8, ROOT=9, FIRST=13, HEAD=65536, ITEMS=32,
-       SYS=6, FILES=20, MAX_BLOCKS=1792, NAME_LIMIT=63, ROOT_SIZE=0x13000 };
+       SYS=6, FILES=ITEMS-SYS-1, MAX_BLOCKS=1792, NAME_LIMIT=128,
+       LEGACY_SIZE=0x13000, ROOT_SIZE=0x14000 };
 typedef struct {
     unsigned slot,generation,size,stamp,len,count;
     char name[NAME_LIMIT+1];
     unsigned at[PTR_COUNT];
 } File;
 typedef struct {
-    unsigned total,created;
+    unsigned total,created,root_bytes,slots;
     uint8_t volume[16],lvm[16],uuid[16],label[28];
     File file[FILES];
 } State;
@@ -36,7 +37,8 @@ static int geometry(const Volume *v,State *s)
 {
     uint64_t bytes=v->h->volume_bytes;
     if(bytes<DATA+SEG||bytes>UINT64_C(2147483648)||bytes%4096)return IFS_FS_UNSUPPORTED;
-    zero(s,sizeof(*s));s->total=(unsigned)((bytes-DATA)/SEG)*256;
+    zero(s,sizeof(*s));s->root_bytes=ROOT_SIZE;s->slots=FILES;
+    s->total=(unsigned)((bytes-DATA)/SEG)*256;
     return 0;
 }
 static int page_io(const Volume *v,uint64_t at,const uint8_t *page,unsigned n,int verify)
@@ -129,7 +131,7 @@ static void system_file(const State *s,unsigned i,File *f)
 {
     const char *name=i==0?".":i==1?".fdc.sf":i==2?".fbb.sf":i==3?".pbc.sf":i==4?".pb2.sf":".sbc.sf";
     zero(f,sizeof(*f));f->slot=i;f->generation=i+1;f->stamp=s->created;f->count=1;
-    f->size=i?MB:ROOT_SIZE;f->at[0]=i==0?ROOT:i==1?FDC:i==2?FBB:7+i;
+    f->size=i?MB:s->root_bytes;f->at[0]=i==0?ROOT:i==1?FDC:i==2?FBB:7+i;
     while(name[f->len]){f->name[f->len]=name[f->len];f->len++;}
 }
 static unsigned record_offset(unsigned index)
@@ -142,12 +144,16 @@ static void dir_record(uint8_t *p,const File *f,unsigned type)
 }
 static void make_directory(const State *s,uint8_t *p)
 {
-    zero(p,ROOT_SIZE);
+    zero(p,s->root_bytes);
     File f;system_file(s,0,&f);dir_record(p+0x3b8,&f,2);
     f.name[1]='.';f.len=2;dir_record(p+0x4d8,&f,2);
-    p[0x10040]=1;p[0x10041]=0x18;
+    p[0x10040]=1;
+    /* Page zero uses the low nibble. Subsequent pages alternate
+     * high and low, followed by a native end marker. */
+    if(s->root_bytes==LEGACY_SIZE)p[0x10041]=0x18;
+    else{p[0x10041]=0x11;p[0x10042]=0x80;}
     for(unsigned i=1;i<SYS;i++){
         system_file(s,i,&f);dir_record(p+record_offset(i-1),&f,5);
     }
-    for(unsigned i=0;i<FILES;i++)dir_record(p+record_offset(SYS-1+i),s->file+i,3);
+    for(unsigned i=0;i<s->slots;i++)dir_record(p+record_offset(SYS-1+i),s->file+i,3);
 }
