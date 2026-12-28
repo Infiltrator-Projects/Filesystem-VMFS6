@@ -9,7 +9,7 @@ endif
 CFLAGS ?= -O2
 BASE = -std=c11 -Wall -Wextra -Werror -I Libraries/include
 SRC = native/filesystems/vmfs6/vmfs6.c
-HDR = native/filesystems/vmfs6/write.h native/filesystems/vmfs6/reader.h Libraries/include/infiltratr/filesystem_session_v2.h
+HDR = $(wildcard native/filesystems/vmfs6/*.h) Libraries/include/infiltratr/filesystem_session_v2.h
 .PHONY: all check clean
 all: build/VMFS6.so
 build/VMFS6.so: $(SRC) $(HDR) Makefile $(BYTE_OBJECT)
