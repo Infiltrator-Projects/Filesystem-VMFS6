@@ -95,6 +95,9 @@ static int probe(const IfsFsHostRuntimeV2 *h,uint32_t *variant){
 #include "reader.h"
 #ifndef IFS_FREESTANDING
 #include "write.h"
+#include "layout.h"
+#include "format.h"
+#include "mount.h"
 #define HOST_WRITE IFS_FS_CORE_WRITE
 #else
 #define HOST_WRITE 0u
@@ -107,12 +110,19 @@ static const IfsFsCoreOpsV2 core={
 };
 static const IfsFsGroupHeaderV2 *query(uint32_t id,uint32_t min,uint32_t max){
  if(min>2u||max<2u)return NULL;
+#ifndef IFS_FREESTANDING
+ if(id==IFS_FS_GROUP_FORMAT_PROFILE)return &format_ops.header;
+#endif
  if(id==IFS_FS_GROUP_CORE)return &core.header;
  return id==IFS_FS_GROUP_VOLUME?&volume_ops.header:NULL;
 }
 static const IfsFsModuleApiV2 api={
  .abi_version=2,.structure_bytes=sizeof(IfsFsModuleApiV2),.format_id="vmfs6",
     .runtime_profiles = IFS_FS_PROFILE_HOSTED | IFS_FS_PROFILE_FREESTANDING | IFS_FS_PROFILE_FIRMWARE,
- .group_mask=IFS_FS_GROUP_BIT(IFS_FS_GROUP_CORE)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_VOLUME),.query_group=query
+ .group_mask=
+#ifndef IFS_FREESTANDING
+ IFS_FS_GROUP_BIT(IFS_FS_GROUP_FORMAT_PROFILE)|
+#endif
+ IFS_FS_GROUP_BIT(IFS_FS_GROUP_CORE)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_VOLUME),.query_group=query
 };
 __attribute__((visibility("default"))) const IfsFsModuleApiV2 *infiltrator_filesystem_api_v2(void){return &api;}

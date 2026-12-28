@@ -20,7 +20,8 @@ typedef struct {
  Catalogue fdc,fbb;
  uint8_t root[DESCRIPTOR],fdc_inode[DESCRIPTOR],fbb_inode[DESCRIPTOR];
  uint8_t *used;
- int verified, faulted;
+ int verified, faulted, pending;
+ void *state,*plan;
  uint8_t identity[32];
 } Volume;
 
@@ -239,14 +240,16 @@ static int load_fbb(Volume*v){
  }
  v->verified=1;return 0;
 }
-static void destroy(Volume*v){if(v->used)v->h->release(v->h->context,v->used);v->h->release(v->h->context,v);}
+static void destroy(Volume*v){if(v->state)v->h->release(v->h->context,v->state);if(v->plan)v->h->release(v->h->context,v->plan);if(v->used)v->h->release(v->h->context,v->used);v->h->release(v->h->context,v);}
 static int volume_info(void*vol,IfsFsVolumeInfoV2*i){
  Volume*v=vol;if(!v||!i||i->structure_bytes<sizeof(*i))return IFS_FS_INVALID;
  i->variant=v->version;i->block_bytes=(uint32_t)v->block;i->max_name_bytes=128;i->total_bytes=v->size;i->free_bytes=v->free*v->block;return 0;
 }
 static int open_volume(const IfsFsHostRuntimeV2*h,Volume**out){
  *out=NULL;
+#ifdef IFS_FREESTANDING
  if(!(h->capabilities & IFS_FS_HOST_EXCLUSIVE))return IFS_FS_ACCESS;
+#endif
 #ifdef IFS_FREESTANDING
  if(!(h->capabilities & IFS_FS_HOST_READ_ONLY))return IFS_FS_ACCESS;
 #endif
@@ -290,6 +293,7 @@ static int open_volume(const IfsFsHostRuntimeV2*h,Volume**out){
 done:
  destroy(v);return rc;
 }
+#ifdef IFS_FREESTANDING
 static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*info){
  if(!out||!info||info->structure_bytes<sizeof(*info)||!ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
  *out=NULL;
@@ -301,6 +305,7 @@ static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*i
  if(rc)destroy(v);
  return rc;
 }
+#endif
 static int unmount_volume(void *handle)
 {
     void *raw;
@@ -391,4 +396,6 @@ static int mounted_query(void *handle, IfsFsVolumeInfoV2 *out)
     return rc;
 }
 
+#ifdef IFS_FREESTANDING
 static const IfsFsVolumeOpsV2 volume_ops={.header={2,sizeof(IfsFsVolumeOpsV2),IFS_FS_GROUP_VOLUME,0,IFS_FS_VOLUME_QUERY},.query=mounted_query};
+#endif

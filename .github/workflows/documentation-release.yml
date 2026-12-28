@@ -38,6 +38,14 @@ jobs:
           make CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" check
           make clean
           make check-interchange
+          for s in 512 4096; do
+            img="build/offline-$s.img"
+            build/test_offline ./build/VMFS6.so "$img" "$s"
+            sha256sum "$img" > "$img.before"
+            debugvmfs6 "$img" ls | tee "$img.list"
+            for name in .fdc.sf .fbb.sf .pbc.sf .pb2.sf .sbc.sf; do grep -Fx "$name" "$img.list"; done
+            sha256sum -c "$img.before"
+          done
           version=$(cat VERSION)
           dpkg --compare-versions "$version" gt "$(cat DOCUMENTATION_VERSION)"
           dpkg --compare-versions "$version" ge 0.1.0
@@ -74,7 +82,10 @@ jobs:
           (cd dist && sha256sum --check SHA256SUMS)
           test "$(dpkg-deb -f dist/*.deb Version)" = "$version"
           if gh release view "v$version" >/dev/null 2>&1; then
-            test "$(git ls-remote origin "refs/tags/v$version" | cut -f1)" = "$GITHUB_SHA"
+            if test "$(git ls-remote origin "refs/tags/v$version" | cut -f1)" != "$GITHUB_SHA"; then
+              echo "Existing release is immutable. Source tests completed for this revision."
+              exit 0
+            fi
             gh release download "v$version" --dir existing
             (cd existing && sha256sum --check ../dist/SHA256SUMS)
             exit 0

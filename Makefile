@@ -21,9 +21,14 @@ endif
 build/test_vmfs6: tests/test_vmfs6.c Libraries/tests/filesystem_reader_lifetime.h
 	mkdir -p build
 	$(CC) $(BASE) $(CFLAGS) -o $@ $< -ldl -pthread
-check: all build/test_vmfs6
+build/test_offline: tests/test_offline.c Makefile
+	mkdir -p build
+	$(CC) $(BASE) $(CFLAGS) -o $@ $< -ldl
+check: all build/test_vmfs6 build/test_offline
 	test "$$(nm -D --defined-only build/VMFS6.so | awk '{print $$3}')" = infiltrator_filesystem_api_v2
 	build/test_vmfs6 ./build/VMFS6.so
+	@set -e; d=$$(mktemp -d); trap 'rm -rf "$$d"' EXIT; \
+	for s in 512 4096; do build/test_offline ./build/VMFS6.so "$$d/test-$$s.img" $$s; done
 clean:
 	rm -rf build
 

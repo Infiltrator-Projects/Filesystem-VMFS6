@@ -17,7 +17,7 @@ git -C Libraries archive "$lib" include tests/filesystem_reader_lifetime.h LICEN
 # Only include inputs consumed by the build, test and documentation steps.
 # In particular, a locally supplied image or exported payload must stay out.
 install -Dm644 Makefile "$work/src/Makefile"
-for input in native/bytes.c native/filesystems/vmfs6/*.h native/filesystems/vmfs6/vmfs6.c tests/check-single-driver.sh tests/test_vmfs6.c docs/VMFS6.pdf; do
+for input in native/bytes.c native/filesystems/vmfs6/*.h native/filesystems/vmfs6/vmfs6.c tests/check-single-driver.sh tests/test_vmfs6.c tests/test_offline.c docs/VMFS6.pdf; do
     test -f "$input" && test ! -L "$input" || exit 1
     install -Dm644 "$input" "$work/src/$input"
 done
