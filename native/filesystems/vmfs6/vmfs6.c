@@ -99,6 +99,7 @@ static int probe(const IfsFsHostRuntimeV2 *h,uint32_t *variant){
 #include "format.h"
 #include "mount.h"
 #include "update.h"
+#include "relocate.h"
 #define HOST_WRITE (IFS_FS_CORE_WRITE|IFS_FS_CORE_CREATE|IFS_FS_CORE_REMOVE|IFS_FS_CORE_RENAME|IFS_FS_CORE_TRUNCATE)
 #else
 #define HOST_WRITE 0u
@@ -112,6 +113,8 @@ static const IfsFsCoreOpsV2 core={
 static const IfsFsGroupHeaderV2 *query(uint32_t id,uint32_t min,uint32_t max){
  if(min>2u||max<2u)return NULL;
 #ifndef IFS_FREESTANDING
+ if(id==IFS_FS_GROUP_ALLOCATION)return &allocation_ops.header;
+ if(id==IFS_FS_GROUP_DEFRAG)return &defrag_ops.header;
  if(id==IFS_FS_GROUP_FORMAT_PROFILE)return &format_ops.header;
 #endif
  if(id==IFS_FS_GROUP_CORE)return &core.header;
@@ -122,6 +125,7 @@ static const IfsFsModuleApiV2 api={
     .runtime_profiles = IFS_FS_PROFILE_HOSTED | IFS_FS_PROFILE_FREESTANDING | IFS_FS_PROFILE_FIRMWARE,
  .group_mask=
 #ifndef IFS_FREESTANDING
+ IFS_FS_GROUP_BIT(IFS_FS_GROUP_ALLOCATION)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_DEFRAG)|
  IFS_FS_GROUP_BIT(IFS_FS_GROUP_FORMAT_PROFILE)|
 #endif
  IFS_FS_GROUP_BIT(IFS_FS_GROUP_CORE)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_VOLUME),.query_group=query

@@ -44,6 +44,7 @@ jobs:
             sha256sum "$img" > "$img.before"
             debugvmfs6 "$img" ls | tee "$img.list"
             for name in .fdc.sf .fbb.sf .pbc.sf .pb2.sf .sbc.sf; do grep -Fx "$name" "$img.list"; done
+            debugvmfs6 "$img" cat /independent.txt | tail -c 14 | cmp - <(printf 'vmfs-six-proof')
             sha256sum -c "$img.before"
           done
           version=$(cat VERSION)
