@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Infiltrator-Projects/Libraries
-          ref: ecacf55dda7d9cdcd3ec55cfb53321c099531d06
+          ref: b30c84e3544629a14b84e9af04d61aa3161ee340
           path: Libraries
           persist-credentials: false
       - name: Check the reader, offline writes and independent readback
@@ -71,7 +71,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Infiltrator-Projects/Libraries
-          ref: ecacf55dda7d9cdcd3ec55cfb53321c099531d06
+          ref: b30c84e3544629a14b84e9af04d61aa3161ee340
           path: Libraries
           persist-credentials: false
       - uses: actions/checkout@v4
