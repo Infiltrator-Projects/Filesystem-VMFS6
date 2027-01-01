@@ -93,7 +93,7 @@ jobs:
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
           dpkg-deb -x "dist/filesystem-vmfs6_$(cat VERSION)_amd64.deb" "$work"
-          export IFS_TEST_MODULE_PARENT="$work/System"
+          export IFS_TEST_MODULE_PARENT="$work/System/Libraries"
           module="$IFS_TEST_MODULE_PARENT/Filesystems/VMFS6.so"
           bash tests/check-single-driver.sh "$module"
           sha256sum "$module"

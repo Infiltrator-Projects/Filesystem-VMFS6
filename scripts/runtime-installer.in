@@ -41,9 +41,9 @@ tar -xzf source.tgz --no-same-owner
 version=$(cat RUNTIME_VERSION)$suffix
 dpkg --validate-version "$version"
 make CFLAGS="$flags" check
-install -d stage/DEBIAN stage/System/Filesystems
-install -m755 build/VMFS6.so stage/System/Filesystems/VMFS6.so
-install -Dm644 docs/VMFS6.pdf stage/System/Resources/Documentation/Filesystem-VMFS6.pdf
+install -d stage/DEBIAN stage/System/Libraries/Filesystems
+install -m755 build/VMFS6.so stage/System/Libraries/Filesystems/VMFS6.so
+install -Dm644 docs/VMFS6.pdf stage/System/Resources/Manuals/Filesystems/VMFS6.pdf
 install -Dm644 Libraries/LICENSE stage/usr/share/doc/infiltrator-filesystem-vmfs6/copyright
 cat > stage/DEBIAN/control <<END_CONTROL
 Package: filesystem-vmfs6
@@ -58,7 +58,7 @@ END_CONTROL
 name="filesystem-vmfs6_${version}_amd64.deb"
 dpkg-deb --root-owner-group --build stage "$name"
 dpkg-deb -x "$name" extracted
-module=extracted/System/Filesystems/VMFS6.so
+module=extracted/System/Libraries/Filesystems/VMFS6.so
 cmp build/VMFS6.so "$module"
 for so in "$module"; do
     build/test_vmfs6 "$so"

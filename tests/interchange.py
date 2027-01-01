@@ -56,8 +56,8 @@ def compare(tmp):
         run(*cmd, "-i", prior)
     else:
         run("dpkg-deb", "-x", prior, dest)
-    module = dest / "System/Filesystems/VMFS6.so"
-    manual = dest / "System/Resources/Documentation/Filesystem-VMFS6.pdf"
+    module = dest / "System/Libraries/Filesystems/VMFS6.so"
+    manual = dest / "System/Resources/Manuals/Filesystems/VMFS6.pdf"
     assert not module.exists() and manual.is_file()
     print("Documentation package baseline", run("dpkg-deb", "-f", prior, "Version").decode().strip())
     for suffix in ("", "+native1"):
