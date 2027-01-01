@@ -50,9 +50,9 @@ jobs:
           version=$(cat VERSION)
           dpkg --compare-versions "$version" gt "$(cat DOCUMENTATION_VERSION)"
           dpkg --compare-versions "$version" ge 0.1.0
-          test "$version" = "$(dpkg-deb -f "build/candidate/infiltrator-filesystem-vmfs6_${version}_amd64.deb" Version)"
+          test "$version" = "$(dpkg-deb -f "build/candidate/filesystem-vmfs6_${version}_amd64.deb" Version)"
           mkdir dist
-          cp "build/candidate/infiltrator-filesystem-vmfs6_${version}_amd64.deb" \
+          cp "build/candidate/filesystem-vmfs6_${version}_amd64.deb" \
              "build/candidate/filesystem-vmfs6-$version-native-installer.run" dist/
           (cd dist && sha256sum *.deb *.run >SHA256SUMS)
       - uses: actions/upload-artifact@v4
@@ -92,7 +92,7 @@ jobs:
           (cd dist && sha256sum --check SHA256SUMS)
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
-          dpkg-deb -x "dist/infiltrator-filesystem-vmfs6_$(cat VERSION)_amd64.deb" "$work"
+          dpkg-deb -x "dist/filesystem-vmfs6_$(cat VERSION)_amd64.deb" "$work"
           export IFS_TEST_MODULE_PARENT="$work/System"
           module="$IFS_TEST_MODULE_PARENT/Filesystems/VMFS6.so"
           bash tests/check-single-driver.sh "$module"
@@ -149,5 +149,5 @@ jobs:
           fi
           gh release create "v$version" --target "$GITHUB_SHA" --title "VMFS6 v$version" \
             --notes "Offline, single-extent VMFS6 provider and manual. Bounded offline single-extent formatting, verified file growth, double-checked descriptor ownership, relocation and interrupted publication recovery. Generated image and cross-reader testing only. No cluster or live datastore access. ESXi interoperability is unverified." \
-            "dist/infiltrator-filesystem-vmfs6_${version}_amd64.deb" \
+            "dist/filesystem-vmfs6_${version}_amd64.deb" \
             "dist/filesystem-vmfs6-$version-native-installer.run"

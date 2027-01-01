@@ -10,7 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 TEST = ROOT / "build/test_vmfs6"
-NAME = "infiltrator-filesystem-vmfs6"
+NAME = "filesystem-vmfs6"
 
 
 def run(*args):

@@ -46,7 +46,7 @@ install -m755 build/VMFS6.so stage/System/Filesystems/VMFS6.so
 install -Dm644 docs/VMFS6.pdf stage/System/Resources/Documentation/Filesystem-VMFS6.pdf
 install -Dm644 Libraries/LICENSE stage/usr/share/doc/infiltrator-filesystem-vmfs6/copyright
 cat > stage/DEBIAN/control <<END_CONTROL
-Package: infiltrator-filesystem-vmfs6
+Package: filesystem-vmfs6
 Version: $version
 Architecture: amd64
 Maintainer: Infiltrator Projects
@@ -55,7 +55,7 @@ Priority: optional
 Description: VMFS6 offline direct-block reader, formatter and writer
  Single-extent structural fixtures only. Real datastore qualification pending.
 END_CONTROL
-name="infiltrator-filesystem-vmfs6_${version}_amd64.deb"
+name="filesystem-vmfs6_${version}_amd64.deb"
 dpkg-deb --root-owner-group --build stage "$name"
 dpkg-deb -x "$name" extracted
 module=extracted/System/Filesystems/VMFS6.so
