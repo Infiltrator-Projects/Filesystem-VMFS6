@@ -1,5 +1,26 @@
 # Filesystem-VMFS6
 
+## Offline engineering handbook
+
+The [VMFS 6 handbook](docs/VMFS6.pdf) explores **Version-specific descriptor geometry**. Its 37 pages include a worked image, annotated source, field tables, I/O traces, recovery exercises and a linked index.
+
+The lab pins the provider source at [28a9bfa4cd13](https://github.com/Infiltrator-Projects/Filesystem-VMFS6/tree/28a9bfa4cd13e4ff1639c3c03af40234f1d4825e). It exercises the stated geometry. The project’s qualification limits still apply.
+
+Save the original PDF and extract the attached `workshop.zip`. With the Linux development tools listed in the lab, run these commands from the checkout root using a fresh study directory.
+
+```sh
+mkdir study
+pdfdetach -save 1 -o study/workshop.zip docs/VMFS6.pdf
+cd study
+unzip -q workshop.zip
+sh run.sh
+python3 construct.py empty
+python3 construct.py example
+cmp example.img specimen.img
+```
+
+The Python constructors use the recorded sector placements for this example. The separate compiled exercise calculates the layout through the formatter. Both work on new regular files without network access. See `START.txt` and `ORIGIN` in the attachment for prerequisites and source revisions.
+
 One of the 32 descriptors stays free for crash-safe replacement. Six describe the root and system files. Newly formatted volumes use the remaining 25 descriptors. Existing v0.2 volumes keep their original directory size and can accommodate 23 regular entries.
 
 ## Mandatory original operating-system compatibility
