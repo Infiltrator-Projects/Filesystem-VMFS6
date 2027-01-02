@@ -133,7 +133,32 @@ int main(int argc,char **argv)
         CHECK(d->plan(mount,internal_path,0,&bad_plan)!=IFS_FS_OK && !bad_plan);
         ++internal;
     }
-    CHECK(internal==5 && m.writes==before_metadata && !core->unmount(mount));
+    CHECK(internal==5 && m.writes==before_metadata);
+    /* The desktop only offers operations for a successful read-only plan.
+     * Previewing either policy must never authorise execution on this mount
+     * or enable reuse of a preview handle on another session. */
+    void *preview=NULL;
+    CHECK(!core->mount(&ro,&other,&info));
+    for(unsigned policy=0;policy<=10;policy+=10){
+        void *second=NULL,*duplicate=NULL;
+        uint64_t moved=1;
+        CHECK(!d->plan(mount,"/",policy,&preview)&&preview);
+        CHECK(!d->plan(other,"/",policy,&second)&&second&&second!=preview);
+        CHECK(d->plan(mount,"/",policy,&duplicate)==IFS_FS_BUSY&&!duplicate);
+        CHECK(d->execute(mount,preview,&moved)==IFS_FS_ACCESS&&!moved);
+        CHECK(d->verify(other,preview)==IFS_FS_INVALID);
+        d->release_plan(other,second);
+        d->release_plan(mount,preview);
+        CHECK(m.writes==before_metadata);
+    }
+    CHECK(!core->unmount(other)&&!core->unmount(mount));
+    CHECK(!core->mount(&h,&mount,&info));
+    void *fresh=NULL;
+    uint64_t stale_bytes=1;
+    CHECK(!d->plan(mount,"/",0,&fresh)&&fresh&&fresh!=preview);
+    CHECK(d->execute(mount,preview,&stale_bytes)==IFS_FS_INVALID&&!stale_bytes);
+    d->release_plan(mount,fresh);
+    CHECK(m.writes==before_metadata&&!core->unmount(mount));
     const char *path="/long-filename-across-slots.bin";
     for(unsigned policy=0;policy<=10;policy+=10){
         for(unsigned fault=1;fault<=5;fault++){

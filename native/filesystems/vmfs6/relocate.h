@@ -39,14 +39,27 @@ static int contiguous(const File *f,unsigned b,unsigned n)
 }
 typedef struct {unsigned file,start,count,gap,size,move;} Move;
 typedef struct {uintptr_t id;unsigned done,n;Move move[FILES];} Plan;
-static uintptr_t token;
+/* Concurrent read-only mounts may request plans. Never issue an old
+ * handle again, including after an exhausted identifier space. */
+static _Atomic(uintptr_t) token;
+static uintptr_t next_token(void)
+{
+    uintptr_t last=atomic_load(&token);
+    while(last!=UINTPTR_MAX){
+        if(atomic_compare_exchange_weak(&token,&last,last+1u))return last+1u;
+    }
+    return 0;
+}
 static int plan_impl(Volume *v,const char *path,uint32_t policy,void **out)
 {
     if(!out)return IFS_FS_INVALID;
     *out=NULL;
     if(!path||path[0]!='/'||(policy&&policy!=10))return IFS_FS_INVALID;
-    int rc=writable(v);if(rc)return rc;
-    if(token==UINTPTR_MAX)return IFS_FS_BUSY;
+    /* Analysis computes a plan from a private copy without writing.
+     * Execution must obtain a new plan on the exclusive writer mount. */
+    if(!v->state)return IFS_FS_UNSUPPORTED;
+    if(v->pending||v->faulted||v->plan)return IFS_FS_BUSY;
+    int rc=0;
     State *s=clone_state(v);if(!s)return IFS_FS_NO_MEMORY;
     Plan *q=reserve(v,sizeof(*q));if(!q){release(v,s);return IFS_FS_NO_MEMORY;}
     zero(q,sizeof(*q));
@@ -68,8 +81,9 @@ static int plan_impl(Volume *v,const char *path,uint32_t policy,void **out)
         q->move[q->n++]=(Move){i,b,n,gap,f->size,move};
     }
     release(v,s);
+    if(!rc && !(q->id=next_token()))rc=IFS_FS_BUSY;
     if(rc)release(v,q);
-    else{v->plan=q;q->id=++token;*out=(void *)q->id;}
+    else{v->plan=q;*out=(void *)q->id;}
     return rc;
 }
 static int run_plan(Volume *v,void *identity,uint64_t *moved)
@@ -103,7 +117,10 @@ static int run_plan(Volume *v,void *identity,uint64_t *moved)
 static int execute_impl(Volume *h,void *id,uint64_t *bytes)
 {
     if(!bytes)return IFS_FS_INVALID;
-    *bytes=0;return run_plan(h,id,bytes);
+    *bytes=0;
+    if((h->h->capabilities&IFS_FS_HOST_READ_ONLY) ||
+       !(h->h->capabilities&IFS_FS_HOST_EXCLUSIVE))return IFS_FS_ACCESS;
+    return run_plan(h,id,bytes);
 }
 static void file_release(void *h,void *id)
 {
