@@ -6,7 +6,11 @@ static int file_extents(Volume *v,const char *path,uint64_t first,IfsFsExtentV2 
     *written=0;if(!out||!capacity)return IFS_FS_INVALID;
     const char *name;unsigned n;uint8_t raw[DESCRIPTOR];
     int rc=resolve(v,path,raw,&name,&n);if(rc)return rc;
-    if(le32(raw+MDH+12)!=3||le64(raw+MDH+28)!=v->block||le32(raw+MDH+68)!=1)
+    /* The directory exports regular files (3) and system files (5).
+     * Both can describe direct data blocks. This is a read-only extent
+     * query. Relocation plans still use only the writable file table. */
+    const uint32_t kind=le32(raw+MDH+12);
+    if((kind!=3u && kind!=5u)||le64(raw+MDH+28)!=v->block||le32(raw+MDH+68)!=1)
         return IFS_FS_UNSUPPORTED;
     uint64_t size=le64(raw+MDH+20),logical=0,index=0;
     IfsFsExtentV2 run={0};unsigned count=0;

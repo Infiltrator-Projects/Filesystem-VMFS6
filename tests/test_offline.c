@@ -105,6 +105,35 @@ int main(int argc,char **argv)
     CHECK(!core->unmount(mount));
     const IfsFsDefragOpsV2 *d=(const void *)ifs_fs_group_v2(api,IFS_FS_GROUP_DEFRAG);
     CHECK(d&&d->recover&&d->plan&&d->verify&&d->execute);
+    /* Mapper walks the whole namespace, including type-5 descriptors.
+     * Derive the expected size from the directory and compare against a
+     * direct read. A successful map must not permit planner writes. */
+    CHECK(d->map && !core->mount(&ro,&mount,&info));
+    const unsigned before_metadata=m.writes;
+    unsigned internal=0;
+    for(uint32_t ix=0;ix<32;++ix){
+        char name[256],internal_path[260];
+        IfsFsEntryV2 entry={.structure_bytes=sizeof entry,.name=name,.name_capacity=sizeof name};
+        int status=core->directory_entry(mount,"/",ix,&entry);
+        if(status==IFS_FS_END)break;
+        CHECK(!status);
+        if(name[0]!='.' || !strstr(name,".sf"))continue;
+        CHECK(snprintf(internal_path,sizeof internal_path,"/%s",name)>0);
+        IfsFsExtentV2 run[1];
+        uint32_t num=0;
+        CHECK(!d->map(mount,internal_path,0,run,1,&num) && num==1);
+        CHECK(!run->logical_offset && run->length==entry.size_bytes && !run->flags);
+        CHECK(run->physical_offset<=m.bytes && run->length<=m.bytes-run->physical_offset);
+        unsigned char expected[512],actual[512];
+        CHECK(pread(m.fd,expected,sizeof expected,(off_t)run->physical_offset)==(ssize_t)sizeof expected);
+        CHECK(!core->read(mount,internal_path,0,actual,sizeof actual));
+        CHECK(!memcmp(expected,actual,sizeof actual));
+        CHECK(d->map(mount,internal_path,1,run,1,&num)==IFS_FS_END && !num);
+        void *bad_plan=NULL;
+        CHECK(d->plan(mount,internal_path,0,&bad_plan)!=IFS_FS_OK && !bad_plan);
+        ++internal;
+    }
+    CHECK(internal==5 && m.writes==before_metadata && !core->unmount(mount));
     const char *path="/long-filename-across-slots.bin";
     for(unsigned policy=0;policy<=10;policy+=10){
         for(unsigned fault=1;fault<=5;fault++){
